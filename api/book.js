@@ -1,4 +1,4 @@
-const ALLOWED_HOSTS = ['www.gutenberg.org', 'gutenberg.org', 'wolnelektury.pl'];
+const ALLOWED_HOSTS = ['gutenberg.org', 'wolnelektury.pl'];
 
 export default async function handler(req, res) {
   const { url } = req.query;
@@ -6,21 +6,22 @@ export default async function handler(req, res) {
 
   try {
     const parsed = new URL(url);
-    if (!ALLOWED_HOSTS.some((h) => parsed.hostname.endsWith(h))) {
+    if (!ALLOWED_HOSTS.some((h) => parsed.hostname === h || parsed.hostname.endsWith('.' + h))) {
       return res.status(403).json({ error: 'Host not allowed' });
     }
 
     const response = await fetch(url, {
-      headers: { 'User-Agent': 'LektorAI/1.0' }
+      redirect: 'follow',
+      headers: { 'User-Agent': 'LektorAI/2.0' }
     });
 
     if (!response.ok) {
-      return res.status(response.status).json({ error: 'Failed to fetch book' });
+      return res.status(response.status).json({ error: `Не удалось скачать книгу (${response.status})` });
     }
 
     let text = await response.text();
 
-    // Очищаем стандартную шапку и подвал Project Gutenberg
+    // Очистка шапки и подвала Project Gutenberg
     const startMatch = text.match(/\*\*\* START OF (THE|THIS) PROJECT GUTENBERG EBOOK[\s\S]*?\*\*\*/i);
     if (startMatch) {
       text = text.slice(startMatch.index + startMatch[0].length);
@@ -28,6 +29,12 @@ export default async function handler(req, res) {
     const endMatch = text.match(/\*\*\* END OF (THE|THIS) PROJECT GUTENBERG EBOOK/i);
     if (endMatch) {
       text = text.slice(0, endMatch.index);
+    }
+
+    // Очистка лицензионного подвала Wolne Lektury
+    const wlFooter = text.indexOf('\n-----\nTa lektura');
+    if (wlFooter !== -1) {
+      text = text.slice(0, wlFooter);
     }
 
     return res.status(200).json({ text: text.trim() });
