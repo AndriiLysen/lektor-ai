@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LektorAI — Аудио-ридер и переводчик книг</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: #0f1115; color: #e5e7eb; font-family: system-ui, -apple-system, sans-serif; }
+    .word-btn:hover { background: rgba(99, 102, 241, 0.25); border-radius: 4px; cursor: pointer; }
+    .active-p { background: rgba(99, 102, 241, 0.12); border-left: 3px solid #818cf8; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Шапка -->
+  <header class="border-b border-zinc-800 bg-zinc-950/80 backdrop-blur sticky top-0 z-20">
+    <div class="max-w-4xl mx-auto px-4 h-14 flex items-center justify-between">
+      <div class="flex items-center gap-2 font-semibold text-lg tracking-tight">
+        <span class="text-indigo-400">◉</span> LektorAI
+      </div>
+      <nav class="flex gap-2 text-sm">
+        <button onclick="switchTab('reader')" id="tab-reader" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white">Плеер</button>
+        <button onclick="switchTab('library')" id="tab-library" class="px-3 py-1.5 rounded-lg text-zinc-400 hover:text-white">Библиотека</button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Основной контент -->
+  <main class="flex-1 max-w-4xl w-full mx-auto px-4 py-6 pb-36">
+
+    <!-- Вкладка: Плеер -->
+    <section id="view-reader" class="space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 bg-zinc-900/70 border border-zinc-800 p-3 rounded-xl text-sm">
+        <div class="font-medium text-zinc-200 truncate max-w-xs" id="book-title">Sherlock Holmes (Demo)</div>
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" id="opt-translate" checked class="accent-indigo-500" />
+            <span>Перевод →</span>
+          </label>
+          <select id="opt-lang" class="bg-zinc-800 border border-zinc-700 rounded-lg px-2 py-1 text-xs">
+            <option value="Polish|pl-PL">Польский (PL)</option>
+            <option value="Russian|ru-RU">Русский (RU)</option>
+            <option value="English|en-US">Английский (EN)</option>
+          </select>
+          <label class="flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" id="opt-bilingual" checked onchange="renderParagraphs()" class="accent-indigo-500" />
+            <span>Билингва</span>
+          </label>
+          <label class="flex items-center gap-1.5 cursor-pointer" title="Меняет интонацию для диалогов">
+            <input type="checkbox" id="opt-drama" checked class="accent-indigo-500" />
+            <span>Радиоспектакль</span>
+          </label>
+        </div>
+      </div>
+
+      <div id="status-bar" class="text-xs text-indigo-400 h-4"></div>
+
+      <!-- Текст книги -->
+      <div id="paragraphs-container" class="space-y-3 text-base leading-relaxed"></div>
+    </section>
+
+    <!-- Вкладка: Библиотека -->
+    <section id="view-library" class="hidden space-y-6">
+      <!-- Загрузка файла / вставка -->
+      <div class="bg-zinc-900/70 border border-zinc-800 rounded-xl p-4 space-y-3">
+        <h2 class="font-medium text-zinc-100">Свой файл (.txt, .fb2) или текст</h2>
+        <div class="flex flex-wrap gap-3 items-center">
+          <input type="file" id="file-input" accept=".txt,.fb2" class="text-sm text-zinc-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-600 file:text-white hover:file:bg-indigo-500" />
+        </div>
+        <textarea id="paste-input" rows="3" placeholder="Или вставьте любой текст сюда..." class="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-3 text-sm focus:outline-none focus:border-indigo-500"></textarea>
+        <button onclick="loadPastedText()" class="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 rounded-lg text-sm">Открыть вставленный текст</button>
+      </div>
+
+      <!-- Поиск по бесплатным библиотекам -->
+      <div class="bg-zinc-900/70 border border-zinc-800 rounded-xl p-4 space-y-4">
+        <h2 class="font-medium text-zinc-100">Поиск по бесплатным библиотекам</h2>
+        <div class="flex gap-2">
+          <select id="search-source" class="bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-sm">
+            <option value="gutenberg">Project Gutenberg (EN/RU)</option>
+            <option value="wolne">Wolne Lektury (PL)</option>
+          </select>
+          <input id="search-query" type="text" placeholder="Например: Sherlock, Dostoevsky, Lalka..." class="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500" onkeydown="if(event.key==='Enter') searchBooks()" />
+          <button onclick="searchBooks()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-sm font-medium">Найти</button>
+        </div>
+        <div id="search-results" class="divide-y divide-zinc-800 text-sm"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Модалка объяснения слова / пересказа -->
+  <div id="info-modal" class="hidden fixed inset-0 bg-black/70 z-40 flex items-center justify-center p-4" onclick="closeModal()">
+    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl max-w-md w-full p-5 space-y-3" onclick="event.stopPropagation()">
+      <div class="flex justify-between items-center">
+        <h3 id="modal-title" class="font-semibold text-indigo-400"></h3>
+        <button onclick="closeModal()" class="text-zinc-400 hover:text-white">✕</button>
+      </div>
+      <p id="modal-body" class="text-sm text-zinc-200 leading-relaxed whitespace-pre-line"></p>
+    </div>
+  </div>
+
+  <!-- Нижний плеер -->
+  <footer class="fixed bottom-0 inset-x-0 bg-zinc-950/95 border-t border-zinc-800 backdrop-blur z-30">
+    <div class="max-w-4xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2">
+        <button onclick="recapStory()" title="Что было раньше?" class="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-medium">↺ Что было раньше?</button>
+        <button onclick="prevParagraph()" class="p-2 rounded-xl bg-zinc-900 hover:bg-zinc-800">⏮</button>
+        <button onclick="togglePlay()" id="play-btn" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-sm">▶ Слушать</button>
+        <button onclick="nextParagraph()" class="p-2 rounded-xl bg-zinc-900 hover:bg-zinc-800">⏭</button>
+      </div>
+      <div class="flex items-center gap-3 text-xs text-zinc-400">
+        <span id="progress-label">0 / 0</span>
+        <label class="flex items-center gap-1">
+          Скорость:
+          <select id="opt-rate" class="bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 text-zinc-200">
+            <option value="0.85">0.85x</option>
+            <option value="1" selected>1.0x</option>
+            <option value="1.15">1.15x</option>
+            <option value="1.3">1.3x</option>
+            <option value="1.5">1.5x</option>
+          </select>
+        </label>
+        <select id="opt-voice" class="bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 text-zinc-200 max-w-[150px]"></select>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const DEMO_TEXT = `To Sherlock Holmes she is always the woman. I have seldom heard him mention her under any other name. In his eyes she eclipses and predominates the whole of her sex.
+
+"You see, but you do not observe," said Holmes, leaning back in his armchair. "The distinction is clear. For example, you have frequently seen the steps which lead up from the hall to this room."
+
+"Frequently," I answered. "How often?" "Well, some hundreds of times." "Then how many are there?" "How many? I don't know."
+
+"Quite so! You have not observed. And yet you have seen. Now, I know that there are seventeen steps, because I have both seen and observed."`;
+
+    let bookId = 'demo-sherlock';
+    let paragraphs = [];
+    let translations = {};
+    let currentIndex = 0;
+    let isPlaying = false;
+    let voices = [];
+    let wolneCache = null;
+
+    // Загрузка голосов браузера
+    function loadVoices() {
+      voices = speechSynthesis.getVoices();
+      const select = document.getElementById('opt-voice');
+      const [, langCode] = document.getElementById('opt-lang').value.split('|');
+      const filtered = voices.filter(v => v.lang.toLowerCase().startsWith(langCode.slice(0, 2).toLowerCase()));
+      const list = filtered.length ? filtered : voices;
+      select.innerHTML = list.map((v) => `<option value="${v.name}">${v.name} (${v.lang})</option>`).join('');
+    }
+    speechSynthesis.onvoiceschanged = loadVoices;
+    document.getElementById('opt-lang').addEventListener('change', () => {
+      loadVoices();
+      translations = loadCache();
+      renderParagraphs();
+    });
+
+    function cacheKey() {
+      const [lang] = document.getElementById('opt-lang').value.split('|');
+      return `lektor_cache_${bookId}_${lang}`;
+    }
+    function loadCache() {
+      try { return JSON.parse(localStorage.getItem(cacheKey()) || '{}'); } catch { return {}; }
+    }
+    function saveCache() {
+      try { localStorage.setItem(cacheKey(), JSON.stringify(translations)); } catch {}
+    }
+
+    function setStatus(msg) {
+      document.getElementById('status-bar').textContent = msg;
+    }
+
+    function switchTab(tab) {
+      document.getElementById('view-reader').classList.toggle('hidden', tab !== 'reader');
+      document.getElementById('view-library').classList.toggle('hidden', tab !== 'library');
+      document.getElementById('tab-reader').className = tab === 'reader' ? 'px-3 py-1.5 rounded-lg bg-indigo-600 text-white' : 'px-3 py-1.5 rounded-lg text-zinc-400 hover:text-white';
+      document.getElementById('tab-library').className = tab === 'library' ? 'px-3 py-1.5 rounded-lg bg-indigo-600 text-white' : 'px-3 py-1.5 rounded-lg text-zinc-400 hover:text-white';
+    }
+
+    function loadBook(title, text, id) {
+      stopPlayback();
+      bookId = id || 'custom-' + Date.now();
+      document.getElementById('book-title').textContent = title;
+      paragraphs = text
+        .replace(/\r\n/g, '\n')
+        .split(/\n\s*\n/)
+        .map(p => p.replace(/\s+/g, ' ').trim())
+        .filter(p => p.length > 2);
+      currentIndex = 0;
+      translations = loadCache();
+      renderParagraphs();
+      switchTab('reader');
+    }
+
+    function wrapWords(text, pIdx) {
+      return text.split(/(\s+)/).map(token => {
+        if (/^\s+$/.test(token)) return token;
+        const clean = token.replace(/[.,!?;:"'«»„”()—–-]/g, '');
+        if (!clean) return token;
+        return `<span class="word-btn px-0.5" onclick="event.stopPropagation(); defineWord('${clean.replace(/'/g, "\\'")}', ${pIdx})">${token}</span>`;
+      }).join('');
+    }
+
+    function renderParagraphs() {
+      const container = document.getElementById('paragraphs-container');
+      const bilingual = document.getElementById('opt-bilingual').checked;
+      document.getElementById('progress-label').textContent = `${paragraphs.length ? currentIndex + 1 : 0} / ${paragraphs.length}`;
+
+      // Рендерим окно вокруг текущего абзаца (чтобы длинные книги не тормозили браузер)
+      const start = Math.max(0, currentIndex - 10);
+      const end = Math.min(paragraphs.length, currentIndex + 40);
+
+      container.innerHTML = paragraphs.slice(start, end).map((orig, offset) => {
+        const idx = start + offset;
+        const tr = translations[idx];
+        const isActive = idx === currentIndex;
+        return `
+          <div id="p-${idx}" onclick="jumpTo(${idx})" class="p-3.5 rounded-xl transition cursor-pointer ${isActive ? 'active-p' : 'hover:bg-zinc-900/60'}">
+            ${tr ? `<p class="text-zinc-100">${wrapWords(tr, idx)}</p>` : ''}
+            ${(bilingual || !tr) ? `<p class="${tr ? 'text-zinc-400 text-sm mt-1.5 border-t border-zinc-800/80 pt-1.5' : 'text-zinc-200'}">${wrapWords(orig, idx)}</p>` : ''}
+          </div>
+        `;
+      }).join('');
+
+      const activeEl = document.getElementById(`p-${currentIndex}`);
+      if (activeEl) activeEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    async function callAI(payload) {
+      const res = await fetch('/api/ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Ошибка AI');
+      return data.result;
+    }
+
+    async function ensureTranslation(idx) {
+      if (!document.getElementById('opt-translate').checked) return paragraphs[idx];
+      if (translations[idx]) return translations[idx];
+      const [targetLang] = document.getElementById('opt-lang').value.split('|');
+      const translated = await callAI({ action: 'translate', text: paragraphs[idx], targetLang });
+      translations[idx] = translated;
+      saveCache();
+      renderParagraphs();
+      return translated;
+    }
+
+    function prefetchNext(idx) {
+      if (!document.getElementById('opt-translate').checked) return;
+      [idx + 1, idx + 2].forEach(nextIdx => {
+        if (nextIdx < paragraphs.length && !translations[nextIdx]) {
+          ensureTranslation(nextIdx).catch(() => {});
+        }
+      });
+    }
+
+    function speakText(text, onEnd) {
+      speechSynthesis.cancel();
+      const drama = document.getElementById('opt-drama').checked;
+      const rate = parseFloat(document.getElementById('opt-rate').value);
+      const voiceName = document.getElementById('opt-voice').value;
+      const selectedVoice = voices.find(v => v.name === voiceName);
+      const [, langCode] = document.getElementById('opt-lang').value.split('|');
+
+      // Разбиваем на реплики для режима «Радиоспектакль»
+      const segments = drama
+        ? text.split(/(["«„][^"»”]+["»”])/g).filter(s => s.trim())
+        : [text];
+
+      let segIdx = 0;
+      function speakNextSegment() {
+        if (!isPlaying || segIdx >= segments.length) {
+          if (isPlaying && onEnd) onEnd();
+          return;
+        }
+        const seg = segments[segIdx++];
+        const isDialogue = /^["«„—–-]/.test(seg.trim());
+        const utter = new SpeechSynthesisUtterance(seg);
+        if (selectedVoice) utter.voice = selectedVoice;
+        utter.lang = langCode;
+        utter.rate = isDialogue ? Math.min(rate * 1.04, 2) : rate;
+        utter.pitch = isDialogue ? 1.12 : 0.96;
+        utter.onend = speakNextSegment;
+        utter.onerror = () => { isPlaying = false; updatePlayButton(); };
+        speechSynthesis.speak(utter);
+      }
+      speakNextSegment();
+    }
+
+    async function playCurrent() {
+      if (currentIndex >= paragraphs.length) {
+        stopPlayback();
+        return;
+      }
+      renderParagraphs();
+      try {
+        setStatus(document.getElementById('opt-translate').checked && !translations[currentIndex] ? 'Перевожу фрагмент...' : 'Озвучиваю...');
+        const textToSpeak = await ensureTranslation(currentIndex);
+        if (!isPlaying) return;
+        setStatus('Озвучиваю...');
+        prefetchNext(currentIndex);
+        speakText(textToSpeak, () => {
+          currentIndex++;
+          if (isPlaying) playCurrent();
+        });
+      } catch (err) {
+        setStatus('Ошибка: ' + err.message);
+        stopPlayback();
+      }
+    }
+
+    function togglePlay() {
+      if (isPlaying) {
+        stopPlayback();
+      } else {
+        isPlaying = true;
+        updatePlayButton();
+        playCurrent();
+      }
+    }
+
+    function stopPlayback() {
+      isPlaying = false;
+      speechSynthesis.cancel();
+      updatePlayButton();
+      setStatus('');
+    }
+
+    function updatePlayButton() {
+      document.getElementById('play-btn').textContent = isPlaying ? '⏸ Пауза' : '▶ Слушать';
+    }
+
+    function jumpTo(idx) {
+      currentIndex = idx;
+      if (isPlaying) playCurrent();
+      else renderParagraphs();
+    }
+    function nextParagraph() { if (currentIndex < paragraphs.length - 1) jumpTo(currentIndex + 1); }
+    function prevParagraph() { if (currentIndex > 0) jumpTo(currentIndex - 1); }
+
+    // Клик по слову
+    async function defineWord(word, pIdx) {
+      stopPlayback();
+      openModal(`Слово: ${word}`, 'Загружаю объяснение в контексте...');
+      try {
+        const context = translations[pIdx] || paragraphs[pIdx];
+        const info = await callAI({ action: 'define', word, context });
+        openModal(`Слово: ${word}`, info);
+      } catch (err) {
+        openModal('Ошибка', err.message);
+      }
+    }
+
+    // Кнопка «Что было раньше?»
+    async function recapStory() {
+      stopPlayback();
+      const from = Math.max(0, currentIndex - 6);
+      const slice = paragraphs.slice(from, Math.max(currentIndex, 1)).join('\n');
+      if (!slice) return openModal('Что было раньше?', 'Вы в самом начале книги.');
+      openModal('Что было раньше?', 'Генерирую краткий пересказ...');
+      try {
+        const [targetLang] = document.getElementById('opt-lang').value.split('|');
+        const recap = await callAI({ action: 'recap', text: slice, targetLang });
+        openModal('Что было раньше?', recap);
+        isPlaying = true;
+        speakText(recap, () => { isPlaying = false; updatePlayButton(); });
+      } catch (err) {
+        openModal('Ошибка', err.message);
+      }
+    }
+
+    function openModal(title, body) {
+      document.getElementById('modal-title').textContent = title;
+      document.getElementById('modal-body').textContent = body;
+      document.getElementById('info-modal').classList.remove('hidden');
+    }
+    function closeModal() { document.getElementById('info-modal').classList.add('hidden'); }
+
+    // Загрузка файлов .txt и .fb2
+    document.getElementById('file-input').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const raw = await file.text();
+      if (file.name.toLowerCase().endsWith('.fb2')) {
+        const doc = new DOMParser().parseFromString(raw, 'text/xml');
+        const text = Array.from(doc.querySelectorAll('body p')).map(p => p.textContent.trim()).join('\n\n');
+        loadBook(file.name, text);
+      } else {
+        loadBook(file.name, raw);
+      }
+    });
+
+    function loadPastedText() {
+      const val = document.getElementById('paste-input').value.trim();
+      if (val) loadBook('Вставленный текст', val);
+    }
+
+    // Поиск книг
+    async function searchBooks() {
+      const source = document.getElementById('search-source').value;
+      const q = document.getElementById('search-query').value.trim();
+      const box = document.getElementById('search-results');
+      if (!q) return;
+      box.innerHTML = '<p class="py-3 text-zinc-400">Ищу книги...</p>';
+
+      try {
+        if (source === 'gutenberg') {
+          const res = await fetch(`https://gutendex.com/books?search=${encodeURIComponent(q)}`);
+          const data = await res.json();
+          const items = (data.results || []).filter(b => b.formats['text/plain; charset=utf-8'] || b.formats['text/plain; charset=us-ascii'] || b.formats['text/plain']);
+          if (!items.length) return (box.innerHTML = '<p class="py-3 text-zinc-400">Ничего не найдено.</p>');
+
+          box.innerHTML = items.slice(0, 12).map(b => {
+            const url = b.formats['text/plain; charset=utf-8'] || b.formats['text/plain; charset=us-ascii'] || b.formats['text/plain'];
+            const author = b.authors?.[0]?.name || 'Автор неизвестен';
+            return `
+              <div class="py-3 flex items-center justify-between gap-3">
+                <div>
+                  <div class="font-medium text-zinc-100">${b.title}</div>
+                  <div class="text-xs text-zinc-400">${author} • [${b.languages.join(', ')}]</div>
+                </div>
+                <button onclick="downloadRemoteBook('${b.title.replace(/'/g, "\\'")}', '${url}', 'gut-${b.id}')" class="px-3 py-1.5 bg-zinc-800 hover:bg-indigo-600 rounded-lg text-xs shrink-0">Открыть</button>
+              </div>`;
+          }).join('');
+        } else {
+          if (!wolneCache) {
+            const res = await fetch('https://wolnelektury.pl/api/books/');
+            wolneCache = await res.json();
+          }
+          const lower = q.toLowerCase();
+          const items = wolneCache.filter(b => b.title.toLowerCase().includes(lower) || b.author.toLowerCase().includes(lower)).slice(0, 12);
+          if (!items.length) return (box.innerHTML = '<p class="py-3 text-zinc-400">Ничего не найдено.</p>');
+
+          box.innerHTML = items.map(b => `
+            <div class="py-3 flex items-center justify-between gap-3">
+              <div>
+                <div class="font-medium text-zinc-100">${b.title}</div>
+                <div class="text-xs text-zinc-400">${b.author} • [PL]</div>
+              </div>
+              <button onclick="openWolneBook('${b.title.replace(/'/g, "\\'")}', '${b.slug}')" class="px-3 py-1.5 bg-zinc-800 hover:bg-indigo-600 rounded-lg text-xs shrink-0">Открыть</button>
+            </div>`).join('');
+        }
+      } catch (err) {
+        box.innerHTML = `<p class="py-3 text-red-400">Ошибка поиска: ${err.message}</p>`;
+      }
+    }
+
+    async function downloadRemoteBook(title, url, id) {
+      setStatus('Загружаю книгу...');
+      switchTab('reader');
+      try {
+        const res = await fetch(`/api/book?url=${encodeURIComponent(url)}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        loadBook(title, data.text, id);
+        setStatus('');
+      } catch (err) {
+        setStatus('Не удалось загрузить книгу: ' + err.message);
+      }
+    }
+
+    async function openWolneBook(title, slug) {
+      setStatus('Получаю ссылку на текст...');
+      switchTab('reader');
+      try {
+        const res = await fetch(`https://wolnelektury.pl/api/books/${slug}/`);
+        const data = await res.json();
+        if (!data.txt) throw new Error('У этой книги нет TXT-версии');
+        // Для польских книг сразу отключаем перевод, если выбран польский
+        document.getElementById('opt-translate').checked = false;
+        await downloadRemoteBook(title, data.txt, 'wl-' + slug);
+      } catch (err) {
+        setStatus('Ошибка: ' + err.message);
+      }
+    }
+
+    // Старт
+    loadVoices();
+    loadBook('Sherlock Holmes (Demo)', DEMO_TEXT, 'demo-sherlock');
+  </script>
+</body>
+</html>
