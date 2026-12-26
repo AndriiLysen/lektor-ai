@@ -918,7 +918,7 @@
       if (text) createAndOpenBook({ title, author: 'Вставленный текст', text });
     }
 
-    // ==================== Поиск по библиотекам ====================
+      // ==================== Поиск по библиотекам ====================
     function quickSearch(source, q) {
       document.getElementById('search-source').value = source;
       document.getElementById('search-query').value = q;
@@ -935,16 +935,24 @@
 
       try {
         if (source === 'gutenberg') {
-          const res = await fetch(`https://gutendex.com/books?search=${encodeURIComponent(q)}`);
+          const res = await fetch(`/api/book?gutenbergSearch=${encodeURIComponent(q)}`);
           const data = await res.json();
-          const items = (data.results || []).filter(b => b.formats['text/plain; charset=utf-8'] || b.formats['text/plain; charset=us-ascii'] || b.formats['text/plain']);
+          if (!res.ok) throw new Error(data.error || 'Ошибка поиска Gutenberg');
+
+          const items = (data.results || [])
+            .map(b => {
+              const txtKey = Object.keys(b.formats || {}).find(k => k.startsWith('text/plain'));
+              return txtKey ? { ...b, txtUrl: b.formats[txtKey] } : null;
+            })
+            .filter(Boolean);
+
           searchItems = items.slice(0, 15).map(b => ({
             source: 'gutenberg',
             id: 'gut-' + b.id,
             title: b.title,
             author: b.authors?.[0]?.name || 'Автор неизвестен',
             lang: (b.languages || []).join(', '),
-            url: b.formats['text/plain; charset=utf-8'] || b.formats['text/plain; charset=us-ascii'] || b.formats['text/plain']
+            url: b.txtUrl
           }));
         } else if (source === 'wolne') {
           if (!wolneCache) {
@@ -957,14 +965,27 @@
             .slice(0, 15)
             .map(b => ({ source: 'wolne', id: 'wl-' + b.slug, title: b.title, author: b.author, lang: 'pl', slug: b.slug }));
         } else if (source === 'wikisource') {
-          const res = await fetch(`https://ru.wikisource.org/w/api.php?action=opensearch&search=${encodeURIComponent(q)}&limit=15&format=json&origin=*`);
+          const res = await fetch(
+            `https://ru.wikisource.org/w/api.php?action=query&list=search&srnamespace=0&srlimit=30&srsearch=${encodeURIComponent(q)}&format=json&origin=*`
+          );
           const data = await res.json();
-          const titles = data[1] || [];
-          searchItems = titles.map(t => ({ source: 'wikisource', id: 'ws-' + t, title: t, author: 'Викитека', lang: 'ru', pageTitle: t }));
+          const raw = data.query?.search || [];
+          // Отсекаем короткие оглавления, карточки авторов и служебные страницы (< 6000 байт)
+          searchItems = raw
+            .filter(it => it.size >= 6000 && !it.title.includes(':'))
+            .slice(0, 15)
+            .map(it => ({
+              source: 'wikisource',
+              id: 'ws-' + it.pageid,
+              title: it.title,
+              author: `Викитека • ~${Math.round(it.wordcount / 250)} стр.`,
+              lang: 'ru',
+              pageTitle: it.title
+            }));
         }
 
         if (!searchItems.length) {
-          box.innerHTML = '<p class="py-4 muted">Ничего не найдено. Попробуйте другой запрос.</p>';
+          box.innerHTML = '<p class="py-4 muted">Ничего не найдено. Попробуйте другой запрос (для Gutenberg — на английском).</p>';
           return;
         }
 
@@ -1007,12 +1028,17 @@
           text = data.text;
           autoTranslate = !document.getElementById('opt-lang').value.startsWith('Polish');
         } else if (item.source === 'wikisource') {
-          const res = await fetch(`https://ru.wikisource.org/w/api.php?action=query&prop=extracts&explaintext=1&titles=${encodeURIComponent(item.pageTitle)}&format=json&origin=*`);
+          const res = await fetch(
+            `https://ru.wikisource.org/w/api.php?action=parse&page=${encodeURIComponent(item.pageTitle)}&prop=text&format=json&origin=*`
+          );
           const data = await res.json();
-          const pages = data.query?.pages || {};
-          const page = Object.values(pages)[0];
-          text = page?.extract || '';
-          if (text.length < 100) throw new Error('Это оглавление или пустая страница — выберите конкретное произведение.');
+          const html = data.parse?.text?.['*'] || '';
+          const doc = new DOMParser().parseFromString(html, 'text/html');
+          // Вырезаем навигацию, таблицы, сноски и служебные блоки Викитеки
+          doc.querySelectorAll('table, style, script, .noprint, .ws-noexport, .mw-editsection, .reference, .header, #textinfo').forEach(el => el.remove());
+          const ps = Array.from(doc.querySelectorAll('p')).map(p => p.textContent.trim()).filter(t => t.length > 20);
+          text = ps.join('\n\n');
+          if (text.length < 300) throw new Error('На этой странице нет сплошного текста (возможно, это сборник ссылок). Выберите другой результат.');
           autoTranslate = !document.getElementById('opt-lang').value.startsWith('Russian');
         }
 
@@ -1022,6 +1048,7 @@
         box.innerHTML = `<p class="py-4 text-red-400">Ошибка: ${escapeHtml(err.message)}</p>` + prevHtml;
       }
     }
+
 
     // ==================== Старт ====================
     (async function boot() {
